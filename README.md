@@ -15,8 +15,24 @@
   <a href="./LICENSE">
     <img alt="License: GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-blue" />
   </a>
-  <img alt="Chrome Web Store" src="https://img.shields.io/badge/Chrome_Web_Store-available-green" />
+  <a href="https://chromewebstore.google.com/detail/zevr-guard-ad-blocker-tra/gojhonljmicfbockeaidhjbcmpdikoce">
+    <img alt="Chrome Web Store" src="https://img.shields.io/badge/Chrome_Web_Store-available-green" />
+  </a>
 </p>
+
+<p align="center">
+  <a href="https://zevrhq.com/guides/chrome-connections/">
+    <img src="docs/images/connection-map.jpg" width="860" alt="Zevr Guard maps eight sample domains from one Chrome tab. Open the 15-second demo." />
+  </a>
+</p>
+
+<p align="center">
+  <a href="https://zevrhq.com/guides/chrome-connections/"><strong>Watch the 15-second demo</strong></a> ·
+  <a href="https://zevrhq.com/ja/guides/chrome-connections/">日本語で地図の見方を見る</a> ·
+  <a href="https://zevrhq.com/">Official website</a>
+</p>
+
+Explore the [tracker guide](https://zevrhq.com/guides/website-trackers/) before installing. Already have the extension? Try the [90-second hands-on tour](https://zevrhq.com/tour/) in desktop Chrome.
 
 ---
 
@@ -31,9 +47,9 @@ Zevr Guard is a Chrome extension that visualizes every connection your browser m
 - **Local-only matching** — every decision happens inside your browser
 - **Real-time world map** of the connections a page makes, with risk coloring
 - **Faster browsing as a side effect** — blocking ads and trackers removes dozens of HTTP requests and JS executions per page
-- **18 languages** — UI and store listing localized, picked automatically from your browser language
+- **24 interface languages** — picked automatically from your browser language
 
-On iPhone? Zevr Guard is also a free app for Safari on the [App Store](https://apps.apple.com/app/id6824213254) that blocks ads, trackers and dangerous sites (iOS 26 or later; a separate app, not part of this repository).
+On iPhone? The separate [Zevr Guard app for Safari](https://apps.apple.com/app/id6824213254) blocks ads, trackers and dangerous sites on iOS 26 or later. See the [Safari setup guide](https://zevrhq.com/ios/support/) or [日本語の設定手順](https://zevrhq.com/ja/ios/support/).
 
 ## Privacy model
 

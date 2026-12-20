@@ -4,7 +4,7 @@ import manualList from './safelist.manual.json';
 // ---------------------------------------------------------------------------
 // Feed safelist.
 //
-// URLhaus / ThreatFox list *hosts*, but Zevr Guard blocks by domain
+// URLhaus / ThreatFox / Phishing.Database list *hosts*, but Zevr Guard blocks by domain
 // (`||host` also matches every subdomain, and the redirect fires on the
 // main frame). A shared host that once served one malicious file —
 // steamcommunity.com, t.me, cdn.jsdelivr.net — therefore turns into a
@@ -49,6 +49,14 @@ export const SHARED_HOSTS: ReadonlySet<string> = new Set(manualList.shared_hosts
  * that sit too far down the Tranco list for the rank check to catch.
  */
 export const NEVER_BLOCK: ReadonlySet<string> = new Set(manualList.never_block);
+
+/**
+ * Registrable domains that are not on the Public Suffix List but whose
+ * subdomains belong to different people (weebly.com, 000webhostapp.com,
+ * sharepoint.com …). The apex and `www.` are never blocked; a tenant may be,
+ * subject to the rank checks. Applied by scripts/malware-feed.ts.
+ */
+export const TENANT_HOSTING: ReadonlySet<string> = new Set(manualList.tenant_hosting);
 
 export interface SafelistOptions {
   /** Ranked list of registrable domains (Tranco order). */

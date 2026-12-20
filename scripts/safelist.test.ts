@@ -26,10 +26,10 @@ describe('safelist', () => {
   const protectedHosts: Array<[string, string]> = [
     ['steamcommunity.com', 'popular:steamcommunity.com'],
     ['www.steamcommunity.com', 'popular:steamcommunity.com'],
-    ['t.me', 'popular:t.me'],
-    ['sites.google.com', 'popular:google.com'],
-    ['api.telegram.org', 'popular:telegram.org'],
-    ['cdn.jsdelivr.net', 'popular:jsdelivr.net'],
+    ['t.me', 'never-block:t.me'],
+    ['sites.google.com', 'never-block:google.com'],
+    ['api.telegram.org', 'never-block:telegram.org'],
+    ['cdn.jsdelivr.net', 'never-block:jsdelivr.net'],
     ['www.pinterest.com', 'popular:pinterest.com'],
     ['dev.epicgames.com', 'popular:epicgames.com'],
     // Not a private suffix, so the popular apex protects the whole tree.
@@ -40,7 +40,7 @@ describe('safelist', () => {
     ['workers.dev', 'public-suffix'],
     // Shared CDN endpoints Tranco cannot see.
     ['raw.githubusercontent.com', 'shared-host:raw.githubusercontent.com'],
-    ['cdn.discordapp.com', 'shared-host:cdn.discordapp.com'],
+    ['cdn.discordapp.com', 'never-block:discordapp.com'],
     ['storage.googleapis.com', 'shared-host:storage.googleapis.com'],
   ];
 
@@ -68,6 +68,14 @@ describe('safelist', () => {
 
   it.each(blockable)('leaves %s blockable', (host) => {
     expect(safelist.why(host)).toBeNull();
+  });
+
+  it('protects link, file and chat services whatever their rank', () => {
+    const none = createSafelist({ popular: [], limit: 0 });
+    for (const host of ['bit.ly', 'drive.google.com', 'dl.dropboxusercontent.com', 't.me', 'cdn.discordapp.com', 'raw.githubusercontent.com', 'gitlab.com']) {
+      expect(none.isProtected(host)).toBe(true);
+    }
+    expect(none.isProtected('evil-bit.ly.example')).toBe(false);
   });
 
   it('honours the rank limit', () => {

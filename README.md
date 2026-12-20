@@ -69,6 +69,7 @@ Every other `fetch(` targets assets bundled inside the extension package. The lo
 ```bash
 npm install
 npm run build:data   # fetches upstream threat feeds, writes src/data/*.json and public/rules/block_rules.json
+                     # (abuse.ch needs a free Auth-Key in ABUSECH_AUTH_KEY; without it only Phishing.Database is used)
 npm run build        # type-checks and produces dist/ (the unpacked Chrome extension)
 ```
 
@@ -83,7 +84,7 @@ To load the unpacked extension:
 The bundled threat database is assembled from well-known public sources. The exact composition is visible in [`scripts/build-rules.ts`](./scripts/build-rules.ts).
 
 - Tracker identification: DuckDuckGo Tracker Radar, Ghostery trackerdb, Disconnect, EasyPrivacy, AdGuard
-- Malware / phishing: abuse.ch URLhaus
+- Malware / phishing: abuse.ch URLhaus and ThreatFox ([terms](https://abuse.ch/terms-of-use/); used for the free extension only), Phishing.Database ([MIT](https://github.com/Phishing-Database/Phishing.Database/blob/master/LICENSE), Copyright (c) 2018-2025 Mitchell Krog, Nissar Chababy and Phishing.Database Contributors). Popular sites are kept off the list with the [Tranco](https://tranco-list.eu/) ranking. Details: [`docs/sources/`](./docs/sources/)
 - Geolocation: MaxMind GeoLite2 (downloaded at build time)
 - Base map: Natural Earth 110m land
 - Country flags: Twemoji (CC-BY 4.0)

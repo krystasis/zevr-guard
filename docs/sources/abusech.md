@@ -1,0 +1,21 @@
+# abuse.ch URLhaus / ThreatFox — malware.json の出どころ(無料の拡張の配信にだけ使う)
+
+- **使い道**: Chrome 拡張の配信 `https://zevrhq.com/feed/v1/malware.json`(最大 2,400 件)の元。`scripts/malware-sources.ts` が取り、`scripts/malware-feed.ts` が枠を決める。
+- **取り方**(2026-10-21 から Auth-Key 必須。古い `urlhaus.abuse.ch/downloads/hostfile/`・`threatfox.abuse.ch/export/json/recent/` は 410):
+  - URLhaus: `https://urlhaus-api.abuse.ch/v2/files/exports/<Auth-Key>/recent.csv`(直近 30 日に足された URL。列 `id,dateadded,url,url_status,last_online,threat,tags,urlhaus_link,reporter`)
+  - ThreatFox: `https://threatfox-api.abuse.ch/v2/files/exports/<Auth-Key>/full.csv.zip`(期限切れでない IOC 全部。zip の中に CSV 1 本。区切りは `", "`)
+  - 書式は https://urlhaus.abuse.ch/api/ と https://threatfox.abuse.ch/export/ の例どおり(ログインが要る節は読んでいない)。列は CSV の見出し行から読み、必要な列が無ければその出どころを「失敗」にする(推測で読まない)。
+  - 頻度: 「5 分に 1 回より多く取らない」(両方の頁)。日次の配信は 1 日 1 回、1 ファイル 1 回だけ取る。403 / 429 / challenge は再試行せずその回の失敗にする。
+- **鍵の置き場**: この Mac の Keychain(service `abuse-ch-auth-key`、account `zevr-guard`)。`feed_daily.sh` が `npm run build:data` にだけ環境変数 `ABUSECH_AUTH_KEY` で渡す。**鍵は URL のパスに入るので、鍵入りの URL をログ・エラー文・コミットに出さない**(`malware-sources.ts` はラベルだけを出し、エラー文は `redact()` を通す)。入れ方: `security add-generic-password -U -s abuse-ch-auth-key -a zevr-guard -w`(値は対話で入れる。コマンドの引数に書かない)。
+- **作者 / 管理者**: abuse.ch AG(スイス)。データの主たるライセンシーは Spamhaus Technology Limited。
+- **規約**: abuse.ch website terms of use(https://abuse.ch/terms-of-use/、Effective Date 2025-11-04、**Last Updated 2026-10-21**)。データのライセンス表示(CC0 など)は URLhaus・ThreatFox には無い。要点(原文):
+  - 2.1 "Access to the abuse.ch Platforms is provided only to: Authenticated Users"
+  - 3.1 "Authenticated Users may access the Platforms for not-for-profit purposes"
+  - 4.1 商用・営利の利用は "may require a paid subscription, which will be managed by Spamhaus"
+  - 7.3 "copy, adapt, alter, translate, modify or make derivative works based on the Platforms" には "the express consent of abuse.ch and/or Spamhaus" が要る
+  - 再配布だけを扱う条は無い。帰属表示の求めも書かれていない。
+- **決まり(2026-12-20 持ち主の決定)**:
+  - **無料の拡張(Chrome / Firefox)の配信にだけ使う。有料の製品(DNS など)には使わない。**iOS 版の同梱・配信にも使わない(`ios/zevr-guard` の `docs/sources/abusech.md` は同意待ちのまま)。
+  - 再配布(ドメインを抜き出した一覧を配ること)の明示の許可は無い。**持ち主の判断で使う**。abuse.ch / Spamhaus から求めがあれば止める。
+  - 帰属: 警告画面で「URLhaus (abuse.ch)」「ThreatFox (abuse.ch)」と出す(`src/warning/index.tsx`)。README と `feed.json` の `attribution` にも書く。
+- **確認日**: 2026-12-20(規約・URLhaus の API の頁・ThreatFox の export の頁を匿名で閲覧。ログイン・フォーム送信なし)。

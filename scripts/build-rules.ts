@@ -3,9 +3,20 @@ import { existsSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveOwner } from '../src/background/companies';
-import { getPublicSuffix } from 'tldts';
-import { applySafelist, createSafelist } from './safelist';
+import { getDomain, getPublicSuffix } from 'tldts';
+import { createSafelist, TENANT_HOSTING } from './safelist';
 import { FEED_MAX_DOMAINS } from '../src/shared/limits';
+import {
+  MALWARE_FEED_POLICY,
+  buildPrefixIndex,
+  detectTenantHosts,
+  guardReason,
+  selectMalware,
+  type Candidate,
+  type GuardContext,
+  type SourceKey,
+} from './malware-feed';
+import { fetchPhishdb, fetchThreatfox, fetchUrlhaus, statusLine } from './malware-sources';
 // `s` is omitted for domains carried over from a seed that predates this file:
 // we do not know which feed first listed them, and guessing would put a wrong
 // attribution in front of the user.
@@ -20,6 +31,10 @@ const MALWARE_SEED_PATH = resolve(ROOT, 'src/data/malware.json');
 // Feeds the safelist that keeps shared/popular sites out of the malware
 // set — see scripts/safelist.ts and docs/sources/tranco.md.
 const TRANCO_SNAPSHOT_PATH = resolve(ROOT, 'src/data/tranco.snapshot.json');
+// Tranco top 100,000 (snapshot 2026-12-20, docs/sources/tranco.md). Build-only:
+// per-source rank protection, the `||` prefix check and the review band for
+// the malware list. The snapshot above stays what the extension ships.
+const TRANCO_TOP100K_PATH = resolve(ROOT, 'src/data/tranco.top100k.json');
 // Per-domain provenance for the malware set: which upstream source listed a
 // domain and when it first appeared. Shown on the warning page so a block can
 // be traced to something the user can look up, instead of being a bare verdict.
@@ -56,14 +71,8 @@ function feedPublishEnabled(): boolean {
   return existsSync(resolve(ROOT, 'lp'));
 }
 
-const URLHAUS_API = 'https://urlhaus.abuse.ch/downloads/hostfile/';
 // Two static rules per domain, matching what the session mirror builds.
 const STATIC_RULES_MAX = FEED_MAX_DOMAINS * 2;
-// ThreatFox (also abuse.ch) shares URLhaus' permissive terms and adds C2 /
-// botnet / payload-hosting IOCs that the URLhaus hostfile alone misses.
-// The recent-IOC export is public; if abuse.ch requires an Auth-Key on the
-// account, set THREATFOX_AUTH_KEY and it is sent as the documented header.
-const THREATFOX_EXPORT = 'https://threatfox.abuse.ch/export/json/recent/';
 const DDG_TDS_URL =
   'https://staticcdn.duckduckgo.com/trackerblocking/v5/current/ios-tds.json';
 const DISCONNECT_URL = 'https://services.disconnect.me/disconnect.json';
@@ -191,91 +200,6 @@ interface DDGTDS {
   domains?: Record<string, string>;
 }
 
-async function fetchURLhausDomains(): Promise<string[]> {
-  try {
-    const res = await fetch(URLHAUS_API, {
-      signal: AbortSignal.timeout(30_000),
-    });
-    if (!res.ok) throw new Error(`URLhaus returned ${res.status}`);
-    const text = await res.text();
-    const domains = text
-      .split('\n')
-      .map((l) => l.trim())
-      .filter((l) => l && !l.startsWith('#'))
-      .map((l) => l.replace(/^127\.0\.0\.1\s+/, '').toLowerCase())
-      .filter((d) => /^[a-z0-9.-]+\.[a-z]{2,}$/.test(d));
-    return Array.from(new Set(domains));
-  } catch (err) {
-    console.warn(
-      '[build-rules] URLhaus fetch failed, using seed list:',
-      (err as Error).message,
-    );
-    return [];
-  }
-}
-
-/** Extract a bare, blockable hostname from a ThreatFox IOC value. */
-function hostFromIoc(value: string): string | null {
-  let host = value.trim().toLowerCase();
-  if (!host) return null;
-  if (host.includes('://')) {
-    try {
-      host = new URL(host).hostname;
-    } catch {
-      return null;
-    }
-  }
-  // Strip any leftover path or :port (domain:port IOCs).
-  host = host.split('/')[0].split(':')[0];
-  if (!/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(host)) return null; // drops IPs too
-  return host;
-}
-
-async function fetchThreatFoxDomains(): Promise<string[]> {
-  try {
-    const headers: Record<string, string> = {};
-    if (process.env.THREATFOX_AUTH_KEY) {
-      headers['Auth-Key'] = process.env.THREATFOX_AUTH_KEY;
-    }
-    const res = await fetch(THREATFOX_EXPORT, {
-      headers,
-      signal: AbortSignal.timeout(30_000),
-    });
-    if (!res.ok) throw new Error(`ThreatFox returned ${res.status}`);
-    const data = (await res.json()) as Record<string, unknown>;
-    const domains: string[] = [];
-    // Export shape: { "<id>": [ { ioc_type, ioc/ioc_value, ... } ], ... }
-    for (const entries of Object.values(data)) {
-      if (!Array.isArray(entries)) continue;
-      for (const e of entries) {
-        const rec = e as { ioc_type?: string; ioc?: string; ioc_value?: string };
-        const type = rec.ioc_type ?? '';
-        if (type !== 'domain' && type !== 'url') continue;
-        const host = hostFromIoc(rec.ioc_value ?? rec.ioc ?? '');
-        if (host) domains.push(host);
-      }
-    }
-    return Array.from(new Set(domains));
-  } catch (err) {
-    console.warn(
-      '[build-rules] ThreatFox fetch failed, skipping source:',
-      (err as Error).message,
-    );
-    return [];
-  }
-}
-
-/** Interleave two ranked lists so both sources survive the malware cap. */
-function interleave(a: string[], b: string[]): string[] {
-  const out: string[] = [];
-  const max = Math.max(a.length, b.length);
-  for (let i = 0; i < max; i++) {
-    if (i < a.length) out.push(a[i]);
-    if (i < b.length) out.push(b[i]);
-  }
-  return out;
-}
-
 /**
  * Previous run's provenance, so "first listed" keeps meaning first — not
  * "first seen by the run that happened to write this file". The published
@@ -293,27 +217,6 @@ async function loadPreviousMeta(): Promise<Record<string, MalwareMetaEntry>> {
   return {};
 }
 
-function buildMalwareMeta(
-  domains: string[],
-  origin: Map<string, 'u' | 't'>,
-  previous: Record<string, MalwareMetaEntry>,
-  today: string,
-): MalwareMeta {
-  const out: Record<string, MalwareMetaEntry> = {};
-  for (const domain of domains) {
-    const before = previous[domain];
-    // A domain carried over from the seed has no live source this run; keep
-    // what it was first listed as, and leave it unset when even that is
-    // unknown rather than inventing an attribution.
-    const source = origin.get(domain) ?? before?.s;
-    out[domain] = {
-      ...(source ? { s: source } : {}),
-      f: before?.f ?? today,
-    };
-  }
-  return { generatedAt: new Date().toISOString(), domains: out };
-}
-
 async function loadTrancoSnapshot(): Promise<string[]> {
   const raw = await readFile(TRANCO_SNAPSHOT_PATH, 'utf8');
   const list = JSON.parse(raw) as unknown;
@@ -325,11 +228,20 @@ async function loadTrancoSnapshot(): Promise<string[]> {
   return list as string[];
 }
 
+async function loadTrancoTop100k(): Promise<string[]> {
+  const list = JSON.parse(await readFile(TRANCO_TOP100K_PATH, 'utf8')) as unknown;
+  if (!Array.isArray(list) || list.length < 50_000) {
+    throw new Error(`[build-rules] tranco top-100k missing or too small: ${TRANCO_TOP100K_PATH}`);
+  }
+  return list as string[];
+}
+
 async function loadSeedDomains(): Promise<string[]> {
-  // MALWARE_SEED_PATH is a build output and gitignored, so it is absent on
-  // clean checkouts (CI). Fall back to the previously published feed to keep
-  // accumulating domains across runs, then to an empty seed.
-  for (const path of [MALWARE_SEED_PATH, LP_FEED_MALWARE]) {
+  // The previous list, for the carry-over. The published feed wins (same
+  // order as loadPreviousMeta, so the list and its dates come from the same
+  // run); MALWARE_SEED_PATH is the local build output, gitignored.
+  const paths = feedPublishEnabled() ? [LP_FEED_MALWARE, MALWARE_SEED_PATH] : [MALWARE_SEED_PATH];
+  for (const path of paths) {
     try {
       const raw = await readFile(path, 'utf8');
       return JSON.parse(raw) as string[];
@@ -337,7 +249,7 @@ async function loadSeedDomains(): Promise<string[]> {
       // try next source
     }
   }
-  console.warn('[build-rules] no malware seed found, starting from fetched set only');
+  console.warn('[build-rules] no previous malware list found, starting from the live sources only');
   return [];
 }
 
@@ -911,80 +823,156 @@ async function downloadTwemojiFlags(): Promise<void> {
   );
 }
 
-async function main(): Promise<void> {
-  const [urlhaus, threatfox] = await Promise.all([
-    fetchURLhausDomains(),
-    fetchThreatFoxDomains(),
-  ]);
-  const seed = await loadSeedDomains();
-
-  // Harmless test domain we operate for the hands-on tour at
-  // zevrhq.com/tour — the EICAR of this feed. Listing it lets users watch
-  // the auto-block work against a real (but safe) "threat" without ever
-  // touching actual malware. First so the session-rule cap can't evict it.
-
-  // Interleave the two live feeds so ThreatFox's unique IOCs are not entirely
-  // crowded out of the capped set by URLhaus, then top up from the seed.
-  // Which live source listed each domain this run. URLhaus wins a tie: it is
-  // the narrower, better-curated of the two.
-  const origin = new Map<string, 'u' | 't'>();
-  for (const d of threatfox) origin.set(d, 't');
-  for (const d of urlhaus) origin.set(d, 'u');
-
-  const merged = Array.from(
-    new Set([TOUR_TEST_DOMAIN, ...interleave(urlhaus, threatfox), ...seed]),
-  );
-
-  // Upstream feeds list hosts, we block domains: a popular site that once
-  // hosted one bad file (steamcommunity.com, t.me, cdn.jsdelivr.net) must
-  // never become a whole-site block. Applied to the seed as well so an
-  // entry that slipped through an older build cannot survive via carry-over.
-  // Only the top ranks are protected outright: malware earns Tranco ranks of
-  // its own further down (see scripts/safelist.ts). The band below is
-  // reported instead, for a human to glance at.
-  const tranco = await loadTrancoSnapshot();
-  const popularRank = new Map(tranco.slice(0, 10_000).map((d, i) => [d, i + 1]));
-  const safelist = createSafelist({
-    popular: tranco,
-    limit: 10_000,
-    reviewLimit: 50_000,
-  });
-  const { kept, dropped } = applySafelist(merged, safelist);
-  for (const d of dropped) {
-    console.log(`[build-rules] safelist dropped ${d.host} (${d.reason})`);
+/**
+ * Build the malware list from the three live sources (scripts/malware-feed.ts
+ * decides what fills the slots, scripts/malware-sources.ts fetches). Returns
+ * the domains, or throws — before anything is written — when every source
+ * failed, so the previous list is left exactly as it was.
+ */
+async function buildMalware(tranco: string[]): Promise<void> {
+  const today = new Date().toISOString().slice(0, 10);
+  const outcomes = await Promise.all([fetchThreatfox(today), fetchUrlhaus(today), fetchPhishdb(today)]);
+  for (const o of outcomes) {
+    const line = statusLine(o);
+    if (o.status === 'ok') console.log(line);
+    else console.warn(line);
   }
-  for (const c of safelist.reviewCandidates(kept)) {
-    console.log(
-      `[build-rules] review: ${c.host} is blocked but ranks #${c.rank} — check it is not a mistake`,
+  const ok = outcomes.filter((o) => o.status === 'ok');
+  if (ok.length === 0) {
+    throw new Error('[build-rules] every malware source failed; the published list is left untouched');
+  }
+  if (ok.length < outcomes.length) {
+    console.warn(
+      `[build-rules] WARN malware: ${outcomes.length - ok.length} of ${outcomes.length} sources unavailable; ` +
+        'building from the rest (carry-over keeps their entries for ' +
+        `${MALWARE_FEED_POLICY.carryOverDays} days)`,
     );
   }
-  // Never publish more than the extension can actually turn into rules: the
-  // surplus would be reported as dangerous while nothing blocked it.
-  const capped = kept.slice(0, FEED_MAX_DOMAINS);
+  for (const o of ok) {
+    for (const [name, counts] of Object.entries(o.parsed!.breakdown)) {
+      const top = Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 12);
+      console.log(`[build-rules] ${o.key} ${name}: ${top.map(([k, n]) => `${k}=${n}`).join(' ')}`);
+    }
+  }
 
+  // Upstream feeds list hosts and a popular site that once hosted one bad
+  // file (steamcommunity.com, t.me, cdn.jsdelivr.net) must never become a
+  // whole-site block. Today's Tranco top 10k is protected on top of the
+  // snapshot the extension ships, so neither a stale nor a fresh list lets
+  // a popular site through.
+  const trancoNow = await loadTrancoTop100k();
+  const protectedList = Array.from(new Set([...tranco.slice(0, 10_000), ...trancoNow.slice(0, 10_000)]));
+  const safelist = createSafelist({ popular: protectedList, limit: protectedList.length });
+  const rank = new Map<string, number>();
+  trancoNow.forEach((d, i) => rank.set(d, i + 1));
+  const ctx: GuardContext = {
+    safelistWhy: (h) => safelist.why(h),
+    rankOf: (d) => rank.get(d),
+    ranked: trancoNow,
+    tenantHosting: TENANT_HOSTING,
+    clientSubtree: new Set(buildPopularGuard(tranco).subtree),
+  };
+  const prefixHit = buildPrefixIndex(trancoNow);
+  const allRaw: string[] = [];
+  for (const o of ok) for (const h of o.rawHosts ?? []) allRaw.push(h);
+  const autoTenants = detectTenantHosts(allRaw, ctx.rankOf);
+  const newTenants = [...autoTenants].filter((d) => !TENANT_HOSTING.has(d));
+  if (newTenants.length > 0) {
+    console.log(
+      `[build-rules] review: ${newTenants.length} ranked domains host many listed tenants; their apex is refused ` +
+        `(add to tenant_hosting?): ${newTenants.slice(0, 30).join(' ')}${newTenants.length > 30 ? ' …' : ''}`,
+    );
+  }
+
+  const live: Partial<Record<SourceKey, Candidate[]>> = {};
+  const dropped: Array<{ host: string; source: SourceKey; reason: string }> = [];
+  for (const o of ok) {
+    const kept: Candidate[] = [];
+    for (const c of o.parsed!.candidates) {
+      if (c.host === TOUR_TEST_DOMAIN) continue;
+      const reason = guardReason(c.host, c.source, ctx, prefixHit, autoTenants);
+      if (reason) dropped.push({ host: c.host, source: c.source, reason });
+      else kept.push(c);
+    }
+    live[o.key] = kept;
+    o.parsed!.stages.push(['guarded', kept.length]);
+  }
+  for (const d of dropped) {
+    console.log(`[build-rules] safelist dropped ${d.host} (${d.source}: ${d.reason})`);
+  }
+
+  const previous = await loadSeedDomains();
+  const previousMeta = await loadPreviousMeta();
+  const sel = selectMalware({
+    today,
+    max: FEED_MAX_DOMAINS,
+    pinned: [TOUR_TEST_DOMAIN],
+    live,
+    previous,
+    previousMeta,
+    refused: (h) => (h === TOUR_TEST_DOMAIN ? null : guardReason(h, null, ctx, prefixHit, autoTenants)),
+  });
+  for (const r of sel.carryRefused) {
+    console.log(`[build-rules] safelist dropped ${r.host} (carry-over: ${r.reason})`);
+  }
+  // Ranked below the protected band: not dropped (malware earns ranks too),
+  // but worth a human glance. Confirmed mistakes go in safelist.manual.json.
+  for (const h of sel.domains) {
+    const reg = getDomain(h, { allowPrivateDomains: true });
+    const r = reg ? rank.get(reg) : undefined;
+    if (r !== undefined) {
+      console.log(`[build-rules] review: ${h} is blocked but ${reg} ranks #${r} — check it is not a mistake`);
+    }
+  }
+  const capped = sel.domains;
+  const perSource = Object.fromEntries(
+    (['threatfox', 'urlhaus', 'phishdb'] as SourceKey[]).map((k) => [k, live[k]?.length ?? 'n/a']),
+  );
   console.log(
-    `[build-rules] urlhaus ${urlhaus.length}, threatfox ${threatfox.length}, seed ${seed.length}, safelisted ${dropped.length}, ${capped.length} final`,
+    `[build-rules] malware: ${capped.length} final; slots ${JSON.stringify(sel.slots)}; ` +
+      `eligible ${JSON.stringify(perSource)}; no room ${JSON.stringify(sel.overflow)}; ` +
+      `guard dropped ${dropped.length}; carry-over expired ${sel.expired.length}, refused ${sel.carryRefused.length}`,
   );
 
-  await writeFile(MALWARE_SEED_PATH, JSON.stringify(capped, null, 2) + '\n');
-
-  await writeFile(POPULAR_PATH, JSON.stringify(buildPopularGuard(tranco)));
-
-  const meta = buildMalwareMeta(
-    capped,
-    origin,
-    await loadPreviousMeta(),
-    new Date().toISOString().slice(0, 10),
-  );
+  const meta: MalwareMeta = { generatedAt: new Date().toISOString(), domains: sel.meta };
   if (Object.keys(meta.domains).length !== capped.length) {
     throw new Error('[build-rules] malware meta does not cover the malware set');
   }
+
+  if (process.env.MALWARE_REPORT_PATH) {
+    await ensureDir(process.env.MALWARE_REPORT_PATH);
+    await writeFile(
+      process.env.MALWARE_REPORT_PATH,
+      JSON.stringify(
+        {
+          today,
+          policy: MALWARE_FEED_POLICY,
+          sources: outcomes.map((o) => ({
+            key: o.key,
+            status: o.status,
+            reason: o.reason,
+            stages: o.parsed?.stages,
+            breakdown: o.parsed?.breakdown,
+            candidates: o.parsed?.candidates.map((c) => ({ h: c.host, seen: c.seen, note: c.note })),
+          })),
+          eligible: Object.fromEntries(Object.entries(live).map(([k, v]) => [k, v!.map((c) => c.host)])),
+          dropped,
+          autoTenants: [...autoTenants],
+          selection: sel,
+        },
+        null,
+        1,
+      ),
+    );
+  }
+
+  await writeFile(MALWARE_SEED_PATH, JSON.stringify(capped, null, 2) + '\n');
+  await writeFile(POPULAR_PATH, JSON.stringify(buildPopularGuard(tranco)));
   await writeFile(MALWARE_META_PATH, JSON.stringify(meta, null, 2) + '\n');
 
   const rules = buildRules(capped);
   await ensureDir(BLOCK_RULES_PATH);
   await writeFile(BLOCK_RULES_PATH, JSON.stringify(rules, null, 2) + '\n');
-
   console.log(`[build-rules] wrote ${rules.length} rules`);
 
   if (feedPublishEnabled()) {
@@ -992,6 +980,17 @@ async function main(): Promise<void> {
     await writeFile(LP_FEED_MALWARE, JSON.stringify(capped));
     await writeFile(LP_FEED_MALWARE_META, JSON.stringify(meta));
   }
+}
+
+async function main(): Promise<void> {
+  const tranco = await loadTrancoSnapshot();
+  // The tracker side uses the snapshot the extension ships, as before.
+  const popularRank = new Map(tranco.slice(0, 10_000).map((d, i) => [d, i + 1]));
+
+  await buildMalware(tranco);
+  // Measuring the malware list alone (MALWARE_ONLY=1) skips the tracker DB,
+  // GeoLite and flags downloads, which have nothing to do with it.
+  if (process.env.MALWARE_ONLY) return;
 
   const trackers = await buildTrackerDB();
   await buildCategoryRulesets(trackers, popularRank);
@@ -1039,6 +1038,13 @@ async function writeFeedManifest(): Promise<void> {
       malware: 'malware.json',
       malwareMeta: 'malware.meta.json',
     },
+    // Where malware.json comes from (docs/sources/). MIT asks for the notice
+    // to travel with copies; the feed is one.
+    attribution: [
+      'Malware hosts from abuse.ch URLhaus and ThreatFox (https://abuse.ch/), used under the abuse.ch terms of use',
+      'Phishing domains from Phishing.Database (MIT License, Copyright (c) 2018-2025 Mitchell Krog, Nissar Chababy and Phishing.Database Contributors)',
+      'Popular-site safelist from the Tranco list (https://tranco-list.eu/)',
+    ],
   };
   await ensureDir(LP_FEED_MANIFEST);
   await writeFile(LP_FEED_MANIFEST, JSON.stringify(manifest, null, 2) + '\n');

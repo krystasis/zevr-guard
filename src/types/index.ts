@@ -136,8 +136,15 @@ export type MessageRequest =
  * carried over from a seed that predates the metadata file.
  */
 export interface MalwareMetaEntry {
-  s?: 'u' | 't' | 'm';
+  /** u = URLhaus, t = ThreatFox, p = Phishing.Database, m = reviewed reports. */
+  s?: 'u' | 't' | 'p' | 'm';
+  /** First listed in our feed (YYYY-MM-DD). */
   f: string;
+  /**
+   * Last day a live source listed it (YYYY-MM-DD). Drives the carry-over
+   * cut-off in scripts/malware-feed.ts; absent in feeds built before 2026-12.
+   */
+  l?: string;
 }
 export interface MalwareMeta {
   generatedAt: string;
@@ -174,7 +181,7 @@ export interface BlockContext {
    */
   established: { since: number; n: number } | null;
   /** Which upstream list named this domain, and when it first appeared. */
-  meta: { src: 'u' | 't' | 'm' | null; since: string } | null;
+  meta: { src: 'u' | 't' | 'p' | 'm' | null; since: string } | null;
   /** When the threat list this verdict came from was built. */
   feedGeneratedAt: string | null;
 }

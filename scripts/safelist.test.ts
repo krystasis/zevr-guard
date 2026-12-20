@@ -39,9 +39,10 @@ describe('safelist', () => {
     ['s3.amazonaws.com', 'public-suffix'],
     ['workers.dev', 'public-suffix'],
     // Shared CDN endpoints Tranco cannot see.
-    ['raw.githubusercontent.com', 'shared-host:raw.githubusercontent.com'],
+    ['raw.githubusercontent.com', 'never-block:githubusercontent.com'],
+    ['release-assets.githubusercontent.com', 'never-block:githubusercontent.com'],
     ['cdn.discordapp.com', 'never-block:discordapp.com'],
-    ['storage.googleapis.com', 'shared-host:storage.googleapis.com'],
+    ['storage.googleapis.com', 'never-block:googleapis.com'],
   ];
 
   it.each(protectedHosts)('protects %s (%s)', (host, reason) => {

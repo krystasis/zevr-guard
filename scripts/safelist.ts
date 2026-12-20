@@ -111,6 +111,10 @@ export function createSafelist(opts: SafelistOptions): Safelist {
     if (!reg) return 'unparseable';
 
     if (NEVER_BLOCK.has(reg)) return `never-block:${reg}`;
+    // A never-block domain that is also a PSL private suffix
+    // (githubusercontent.com, googleusercontent.com) covers everything under it.
+    const icannReg = getDomain(host);
+    if (icannReg && icannReg !== reg && NEVER_BLOCK.has(icannReg)) return `never-block:${icannReg}`;
 
     // 2. Walk host -> registrable domain (inclusive), stopping there so a
     //    private suffix (workers.dev) never protects its tenants.

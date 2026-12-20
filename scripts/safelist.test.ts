@@ -72,7 +72,7 @@ describe('safelist', () => {
 
   it('protects link, file and chat services whatever their rank', () => {
     const none = createSafelist({ popular: [], limit: 0 });
-    for (const host of ['bit.ly', 'drive.google.com', 'dl.dropboxusercontent.com', 't.me', 'cdn.discordapp.com', 'raw.githubusercontent.com', 'gitlab.com']) {
+    for (const host of ['bit.ly', 'drive.google.com', 'dl.dropboxusercontent.com', 't.me', 'cdn.discordapp.com', 'raw.githubusercontent.com', 'gitlab.com', 'paste.rs', 'spoo.me', 'pomf2.lain.la', 'ghproxy.net', 'static.filecr.com', 'live.sysinternals.com', 'busybox.net', '8.tcp.cpolar.top', '0.tcp.ngrok.io']) {
       expect(none.isProtected(host)).toBe(true);
     }
     expect(none.isProtected('evil-bit.ly.example')).toBe(false);

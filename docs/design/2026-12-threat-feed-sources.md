@@ -68,3 +68,11 @@ Chrome の文書(https://developer.chrome.com/docs/extensions/reference/api/decl
 - **`popular.json`**: `tenant_hosting` を `apexOnly` に入れると、weebly.com・sharepoint.com などの利用者のフィッシングをホスト単位で止められる(今は拡張側で捨てる)。Tranco の snapshot の更新も同じ版で。
 - **警告画面**: meta の `s: 'p'` を「Phishing.Database」と出す(今は「Zevr Guard の脅威リストに … から登録」になる)。
 - **Firefox**(`scripts/build-firefox.mjs`、`strict_min_version` 115): MDN は Firefox 128 から session と dynamic の上限が分かれる("From Chrome 120 and Firefox 128 …")と書くが、数値・`requestDomains` の件数・`regexSubstitution` の対応は MDN に書かれていない。**分からない**ので、Firefox では実機で確かめる。
+
+## 8. 鍵つきの実データで締め直した(2026-12-20、2 回目)
+鍵つきの 1 回(run2)で、正規のサイトと共有の置き場が残っていた(`live.sysinternals.com`・`busybox.net`・`htm.sf-express.com`・`cdn.soft.qianxin.com`・`maven.cnb.cool`、`paste.rs`・`spoo.me`・`pomf2.lain.la`・`ghproxy.net`・`static.filecr.com`)。同じ生データで締め直した(abuse.ch への取得はしていない)。
+- **順位の深さ**(利用者のホストは除く。PSL の private の節、`tenant_hosting`、自動検出): URLhaus は上位 100 万、ThreatFox は上位 10 万、Phishing.Database は上位 100 万に載る物を入れない。ThreatFox の 10 万〜100 万位は botnet_cc だけ残す(この帯の payload_delivery 39 件の 3 分の 1 が乗っ取られた正規サイト: www.anova.com、www.indinero.com、www.onpeak.com、codulab.iaa.es、staging.uok.ac.rw など)。順位は毎日の Tranco 上位 100 万で見る。
+- **`never_block` に足した物**: 貼り付け(paste.rs、pastebin.com、rentry.co、telegra.ph ほか)、短縮(spoo.me ほか)、ファイル置き場(lain.la、catbox.moe、pixeldrain.com、gofile.io ほか)、GitHub の中継・ミラー(ghproxy.net ほか)、正規の配布元(sysinternals.com、busybox.net)、filecr.com、npoint.io。トンネルの共有の入口(`N.tcp.ngrok.io`・`N.tcp.cpolar.top`)は `shared_hosts`、利用者の名前(x.portmap.io など)は `tenant_hosting`。
+- **ThreatFox の枠の中の順番**: 2 つ以上の出どころに載る物 → 種類(cc_skimming > payload_delivery > botnet_cc)→ ブラウザで届く系統(ClearFake・IClickFix・SmartApeSG・KongTuke・magecart など)→ confidence 100 → last_seen の新しい順。拡張が見るのはブラウザの通信だけで、C2 はブラウザの外のマルウェアがつなぐので、止めても利用者は守られない。ClearFake の IOC がサイトそのもの(apex・www)を指す物は乗っ取られた被害サイトの見込みが高いので C2 と同じ順位に下げた(718 件中 153 件)。
+- **結果**(run2 → 締めた後): 一覧 2,400 は同じ。ThreatFox 1,681 → 1,616(payload 828 → 約 1,500、botnet_cc 876 → 9、cc_skimming 23 → 101)、URLhaus 118 → 68、Phishing.Database 600 → 715。Tranco 1 万〜100 万位なのに残った物は 85 → 23 で、23 件とも無料ホスティングの利用者のホスト(rf.gd・free.nf・epizy.com・unaux.com・infinityfree・byethost13.com・wuaze.com・mypinata.cloud・s.gy・jo3.org)。
+- **代わりに失った物**: 上位 10 万に載る専用に見える C2(apisyncs.com #14,584 の 9 ホスト、tentvs.com の 5 ホスト、vbrtex.cc、cazar.cc など 41)、URLhaus の 100 万位以内の 6(drisneycdn.com、crmocv.ru など)。どれもブラウザの利用者を守る効き目は小さい。

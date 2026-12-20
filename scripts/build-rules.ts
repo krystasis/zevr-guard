@@ -16,7 +16,7 @@ import {
   type GuardContext,
   type SourceKey,
 } from './malware-feed';
-import { fetchPhishdb, fetchThreatfox, fetchUrlhaus, statusLine } from './malware-sources';
+import { fetchPhishdb, fetchThreatfox, fetchTranco1m, fetchUrlhaus, statusLine } from './malware-sources';
 // `s` is omitted for domains carried over from a seed that predates this file:
 // we do not know which feed first listed them, and guessing would put a wrong
 // attribution in front of the user.
@@ -860,14 +860,21 @@ async function buildMalware(tranco: string[]): Promise<void> {
   // whole-site block. Today's Tranco top 10k is protected on top of the
   // snapshot the extension ships, so neither a stale nor a fresh list lets
   // a popular site through.
-  const trancoNow = await loadTrancoTop100k();
+  // Today's Tranco top 1M (one download a day). Without it the committed
+  // top-100k snapshot stands in, and the rules that need the deeper ranking
+  // (URLhaus: anything in the top 1M) refuse rather than guess.
+  const daily = await fetchTranco1m();
+  if (!daily.list) console.warn(`[build-rules] WARN tranco top-1m unavailable (${daily.reason}); using the committed top-100k`);
+  const trancoFull = daily.list ?? (await loadTrancoTop100k());
+  const trancoNow = trancoFull.slice(0, 100_000);
   const protectedList = Array.from(new Set([...tranco.slice(0, 10_000), ...trancoNow.slice(0, 10_000)]));
   const safelist = createSafelist({ popular: protectedList, limit: protectedList.length });
   const rank = new Map<string, number>();
-  trancoNow.forEach((d, i) => rank.set(d, i + 1));
+  trancoFull.forEach((d, i) => rank.set(d, i + 1));
   const ctx: GuardContext = {
     safelistWhy: (h) => safelist.why(h),
     rankOf: (d) => rank.get(d),
+    rankDepth: trancoFull.length >= 900_000 ? 1_000_000 : trancoFull.length,
     ranked: trancoNow,
     tenantHosting: TENANT_HOSTING,
     clientSubtree: new Set(buildPopularGuard(tranco).subtree),
@@ -890,7 +897,7 @@ async function buildMalware(tranco: string[]): Promise<void> {
     const kept: Candidate[] = [];
     for (const c of o.parsed!.candidates) {
       if (c.host === TOUR_TEST_DOMAIN) continue;
-      const reason = guardReason(c.host, c.source, ctx, prefixHit, autoTenants);
+      const reason = guardReason(c.host, c.source, ctx, prefixHit, autoTenants, c.threat);
       if (reason) dropped.push({ host: c.host, source: c.source, reason });
       else kept.push(c);
     }

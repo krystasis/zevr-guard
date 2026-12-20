@@ -14,8 +14,9 @@
   - 4.1 商用・営利の利用は "may require a paid subscription, which will be managed by Spamhaus"
   - 7.3 "copy, adapt, alter, translate, modify or make derivative works based on the Platforms" には "the express consent of abuse.ch and/or Spamhaus" が要る
   - 再配布だけを扱う条は無い。帰属表示の求めも書かれていない。
-- **決まり(2026-12-20 持ち主の決定)**:
-  - **無料の拡張(Chrome / Firefox)の配信にだけ使う。有料の製品(DNS など)には使わない。**iOS 版の同梱・配信にも使わない(`ios/zevr-guard` の `docs/sources/abusech.md` は同意待ちのまま)。
-  - 再配布(ドメインを抜き出した一覧を配ること)の明示の許可は無い。**持ち主の判断で使う**。abuse.ch / Spamhaus から求めがあれば止める。
+- **使う範囲(2026-12-20)**:
+  - **無料の拡張(Chrome / Firefox)の配信にだけ使う。有料の製品には使わない。**
+  - 配るのは、公開の IOC からホスト名だけを抜き出し、正規のサイトを除いた一覧。元のデータそのものは配らない。
+  - abuse.ch / Spamhaus から求めがあれば、すぐに使うのをやめる。
   - 帰属: 警告画面で「URLhaus (abuse.ch)」「ThreatFox (abuse.ch)」と出す(`src/warning/index.tsx`)。README と `feed.json` の `attribution` にも書く。
 - **確認日**: 2026-12-20(規約・URLhaus の API の頁・ThreatFox の export の頁を匿名で閲覧。ログイン・フォーム送信なし)。
